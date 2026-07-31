@@ -1,0 +1,27 @@
+{
+  "name": "@boydatsmartshore/create-react-nest-scaffold",
+  "version": "0.1.0",
+  "description": "Scaffold a new React + NestJS + TypeScript monorepo from the starter template",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "create-react-nest-scaffold": "bin/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "bin"
+  ],
+  "keywords": [
+    "react",
+    "nestjs",
+    "monorepo",
+    "scaffold",
+    "starter",
+    "create"
+  ]
+}
