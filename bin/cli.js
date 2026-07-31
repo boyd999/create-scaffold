@@ -3,17 +3,24 @@ import { parseArgs } from "node:util";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 
 // ---------------------------------------------------------------- config ---
 
-// Accepts owner/repo shorthand or any full git URL.
-const DEFAULT_TEMPLATE = "boyd999/starter-react-nest";
-const DEFAULT_REF = "main";
-
-// The two tokens the template is written around. Order matters when they're
-// replaced — see renameTokens().
-const TOKEN_SCOPE = "@acme";
-const TOKEN_NAME = "acme";
+// Adding a stack is appending an entry here — nothing else changes.
+// Tokens live per-stack because a future template won't necessarily use
+// @acme/acme as its placeholders.
+const STACKS = [
+  {
+    id: "react-nest",
+    label: "React + NestJS",
+    hint: "Vite/React + NestJS API, Yarn workspaces, Turborepo, Docker",
+    template: "boyd999/starter-react-nest",
+    ref: "main",
+    tokenScope: "@acme",
+    tokenName: "acme",
+  },
+];
 
 const SKIP = new Set(["node_modules", ".git", "dist", ".turbo"]);
 
@@ -21,18 +28,18 @@ const PKG_NAME = /^[a-z0-9][a-z0-9._-]*$/;
 
 // ----------------------------------------------------------------- utils ---
 
-const bold = (s) => `[1m${s}[0m`;
-const dim = (s) => `[2m${s}[0m`;
+const bold = (s) => `\x1b[1m${s}\x1b[0m`;
+const dim = (s) => `\x1b[2m${s}\x1b[0m`;
 
 function fail(message, hint) {
-  console.error(`\n[31m✖[0m ${message}`);
+  console.error(`\n\x1b[31m✖\x1b[0m ${message}`);
   if (hint) console.error(`  ${dim(hint)}`);
   console.error("");
   process.exit(1);
 }
 
 function warn(message) {
-  console.warn(`[33m![0m ${message}`);
+  console.warn(`\x1b[33m!\x1b[0m ${message}`);
 }
 
 function run(cmd, args, cwd) {
@@ -43,25 +50,40 @@ function hasGit() {
   return run("git", ["--version"]).status === 0;
 }
 
+function stackList() {
+  return STACKS.map((s) => s.id).join(", ");
+}
+
 function usage() {
   return `
-${bold("create-react-nest-scaffold")} — new React + NestJS monorepo from the starter
+${bold("create-scaffold")} — start a new project from a known-good template
 
-  ${bold("npx @boydatsmartshore/create-react-nest-scaffold")} <project-name> [options]
+  ${bold("npx @boydatsmartshore/create-scaffold")} <project-name> [options]
+  ${bold("npm create @boydatsmartshore/scaffold")} <project-name>
 
 Options
+  --stack <id>       Skip the prompt. Available: ${stackList()}
+  --list             List available stacks and exit.
   --scope <name>     npm scope, without the @. Defaults to <project-name>.
-  --template <src>   owner/repo, a git URL, or a local path.
-                     Default: ${DEFAULT_TEMPLATE}
-  --ref <ref>        Branch or tag to clone. Default: ${DEFAULT_REF}
+  --template <src>   owner/repo, a git URL, or a local path. Overrides the stack's template.
+  --ref <ref>        Branch or tag to clone. Overrides the stack's ref.
   --skip-git         Don't run git init / initial commit. (--no-git also works.)
   -h, --help         Show this.
 
 Examples
-  npx @boydatsmartshore/create-react-nest-scaffold my-app
-  npx @boydatsmartshore/create-react-nest-scaffold my-app --scope acme-corp
-  npx @boydatsmartshore/create-react-nest-scaffold my-app --template ../starter-react-nest
+  npx @boydatsmartshore/create-scaffold my-app
+  npx @boydatsmartshore/create-scaffold my-app --stack react-nest
+  npx @boydatsmartshore/create-scaffold my-app --scope acme-corp
+  npx @boydatsmartshore/create-scaffold my-app --template ../starter-react-nest
 `;
+}
+
+function listStacks() {
+  let out = `\nAvailable stacks\n\n`;
+  for (const s of STACKS) {
+    out += `  ${bold(s.id)}  ${s.label}\n     ${dim(s.hint)}\n     ${dim(`${s.template} @ ${s.ref}`)}\n\n`;
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ args ---
@@ -75,6 +97,8 @@ try {
     args: argv,
     allowPositionals: true,
     options: {
+      stack: { type: "string" },
+      list: { type: "boolean", default: false },
       scope: { type: "string" },
       template: { type: "string" },
       ref: { type: "string" },
@@ -88,6 +112,11 @@ try {
 
 const { values, positionals } = parsed;
 
+if (values.list) {
+  console.log(listStacks());
+  process.exit(0);
+}
+
 if (values.help || positionals.length === 0) {
   console.log(usage());
   process.exit(values.help ? 0 : 1);
@@ -95,8 +124,6 @@ if (values.help || positionals.length === 0) {
 
 const name = positionals[0];
 const scope = values.scope ?? name;
-const templateSrc = values.template ?? DEFAULT_TEMPLATE;
-const ref = values.ref ?? DEFAULT_REF;
 
 if (positionals.length > 1) {
   fail(`Unexpected extra argument: ${positionals[1]}`, "Only one project name is accepted.");
@@ -115,6 +142,64 @@ const target = resolve(process.cwd(), name);
 if (existsSync(target)) {
   fail(`${target} already exists.`, "Choose another name, or remove the directory first.");
 }
+
+// ----------------------------------------------------------------- stack ---
+
+async function promptStack() {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+
+  console.log("\nSelect a stack:\n");
+  STACKS.forEach((s, i) => {
+    console.log(`  ${bold(String(i + 1))}) ${s.label}`);
+    console.log(`     ${dim(s.hint)}`);
+  });
+  console.log("");
+
+  let answer;
+  try {
+    answer = (await rl.question("Stack [1]: ")).trim();
+  } catch {
+    // Ctrl+C or Ctrl+D at the prompt. Exit quietly instead of letting an
+    // unhandled AbortError dump a Node stack trace at the user.
+    console.log("");
+    process.exit(130);
+  } finally {
+    rl.close();
+  }
+
+  if (answer === "") return STACKS[0];
+
+  const index = Number(answer);
+  if (Number.isInteger(index) && index >= 1 && index <= STACKS.length) return STACKS[index - 1];
+
+  const byId = STACKS.find((s) => s.id === answer);
+  if (byId) return byId;
+
+  fail(`"${answer}" is not one of the options.`, `Pick 1-${STACKS.length}, or pass --stack <id>.`);
+}
+
+async function resolveStack() {
+  if (values.stack) {
+    const found = STACKS.find((s) => s.id === values.stack);
+    if (!found) fail(`Unknown stack "${values.stack}".`, `Available: ${stackList()}`);
+    return found;
+  }
+
+  // An explicit --template means "I know what I want" — don't ask.
+  if (values.template) return STACKS[0];
+
+  // Never prompt without a terminal: piped or CI input would hang forever.
+  if (!process.stdin.isTTY) {
+    console.log(`${dim("•")} No interactive terminal — using stack "${STACKS[0].id}"`);
+    return STACKS[0];
+  }
+
+  return promptStack();
+}
+
+const stack = await resolveStack();
+const templateSrc = values.template ?? stack.template;
+const ref = values.ref ?? stack.ref;
 
 // -------------------------------------------------------------- template ---
 
@@ -191,7 +276,7 @@ function renameTokens() {
     // Scope FIRST. Reversed, `@acme/shared` becomes `@<name>/shared` and the
     // --scope flag is silently ignored. replaceAll on a string is a literal
     // replacement, so a scope containing regex metacharacters is safe.
-    const after = before.replaceAll(TOKEN_SCOPE, `@${scope}`).replaceAll(TOKEN_NAME, name);
+    const after = before.replaceAll(stack.tokenScope, `@${scope}`).replaceAll(stack.tokenName, name);
 
     if (after !== before) {
       writeFileSync(file, after);
@@ -242,6 +327,7 @@ try {
 
   console.log(`
 ${bold(`Created ${name}`)} at ${target}
+${dim(`stack: ${stack.id} — ${stack.label}`)}
 
   ${bold("cd")} ${name}
 

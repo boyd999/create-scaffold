@@ -1,11 +1,11 @@
 {
-  "name": "@boydatsmartshore/create-react-nest-scaffold",
+  "name": "@boydatsmartshore/create-scaffold",
   "version": "0.1.0",
-  "description": "Scaffold a new React + NestJS + TypeScript monorepo from the starter template",
+  "description": "Start a new project from a known-good template — pick a stack, get a working monorepo",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "create-react-nest-scaffold": "bin/cli.js"
+    "create-scaffold": "bin/cli.js"
   },
   "engines": {
     "node": ">=22"
@@ -16,12 +16,20 @@
   "files": [
     "bin"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boyd999/create-scaffold.git"
+  },
+  "homepage": "https://github.com/boyd999/create-scaffold#readme",
+  "bugs": {
+    "url": "https://github.com/boyd999/create-scaffold/issues"
+  },
   "keywords": [
-    "react",
-    "nestjs",
-    "monorepo",
     "scaffold",
     "starter",
+    "template",
+    "monorepo",
+    "generator",
     "create"
   ]
 }
