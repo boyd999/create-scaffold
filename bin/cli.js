@@ -8,8 +8,9 @@ import { createInterface } from "node:readline/promises";
 // ---------------------------------------------------------------- config ---
 
 // Adding a stack is appending an entry here — nothing else changes.
-// Tokens live per-stack because a future template won't necessarily use
-// @acme/acme as its placeholders.
+// Tokens live per-stack because a template won't necessarily use @acme/acme
+// as its placeholders, and `tokenScope` is optional: a single-package template
+// has no npm scope to rename.
 const STACKS = [
   {
     id: "react-nest",
@@ -19,10 +20,36 @@ const STACKS = [
     ref: "main",
     tokenScope: "@acme",
     tokenName: "acme",
+    outro: "Then open {url} — a green dot means the API answered.",
+  },
+  {
+    id: "nuxt-storyblok",
+    label: "Nuxt + Storyblok",
+    hint: "Nuxt 4 + Storyblok CMS, Tailwind 4, Yarn 4, Docker",
+    template: "boyd999/starter-nuxt-storyblok",
+    ref: "main",
+    // One package, no workspaces — there is no @scope anywhere in this
+    // template, so tokenScope is deliberately absent.
+    tokenName: "acme",
+    outro:
+      "Then open {url}. An amber dot is correct on a fresh clone —\n" +
+      "copy .env.example to .env and add your Storyblok delivery token.",
   },
 ];
 
-const SKIP = new Set(["node_modules", ".git", "dist", ".turbo"]);
+// Build output, per stack. Copying these from a local template would drag a
+// previous project's artifacts into the new one.
+const SKIP = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  ".turbo",
+  ".nuxt",
+  ".output",
+  ".nitro",
+  ".data",
+  ".cache",
+]);
 
 const PKG_NAME = /^[a-z0-9][a-z0-9._-]*$/;
 
@@ -65,6 +92,7 @@ Options
   --stack <id>       Skip the prompt. Available: ${stackList()}
   --list             List available stacks and exit.
   --scope <name>     npm scope, without the @. Defaults to <project-name>.
+                     Only used by stacks that have one — see --list.
   --template <src>   owner/repo, a git URL, or a local path. Overrides the stack's template.
   --ref <ref>        Branch or tag to clone. Overrides the stack's ref.
   --skip-git         Don't run git init / initial commit. (--no-git also works.)
@@ -73,6 +101,7 @@ Options
 Examples
   npx @boydatsmartshore/create-scaffold my-app
   npx @boydatsmartshore/create-scaffold my-app --stack react-nest
+  npx @boydatsmartshore/create-scaffold my-site --stack nuxt-storyblok
   npx @boydatsmartshore/create-scaffold my-app --scope acme-corp
   npx @boydatsmartshore/create-scaffold my-app --template ../starter-react-nest
 `;
@@ -81,7 +110,8 @@ Examples
 function listStacks() {
   let out = `\nAvailable stacks\n\n`;
   for (const s of STACKS) {
-    out += `  ${bold(s.id)}  ${s.label}\n     ${dim(s.hint)}\n     ${dim(`${s.template} @ ${s.ref}`)}\n\n`;
+    const scoped = s.tokenScope ? "uses --scope" : "no npm scope — --scope ignored";
+    out += `  ${bold(s.id)}  ${s.label}\n     ${dim(s.hint)}\n     ${dim(`${s.template} @ ${s.ref} · ${scoped}`)}\n\n`;
   }
   return out;
 }
@@ -185,8 +215,14 @@ async function resolveStack() {
     return found;
   }
 
-  // An explicit --template means "I know what I want" — don't ask.
-  if (values.template) return STACKS[0];
+  // An explicit --template means "I know what I want" — don't ask. But the
+  // rename tokens and the outro still come from a stack, so say which one got
+  // picked: testing a Nuxt template against React+Nest's tokens looks like it
+  // worked and quietly renames nothing.
+  if (values.template) {
+    console.log(`${dim("•")} --template without --stack — using "${STACKS[0].id}" tokens`);
+    return STACKS[0];
+  }
 
   // Never prompt without a terminal: piped or CI input would hang forever.
   if (!process.stdin.isTTY) {
@@ -200,6 +236,10 @@ async function resolveStack() {
 const stack = await resolveStack();
 const templateSrc = values.template ?? stack.template;
 const ref = values.ref ?? stack.ref;
+
+if (values.scope && !stack.tokenScope) {
+  warn(`Stack "${stack.id}" has no npm scope — --scope has no effect here.`);
+}
 
 // -------------------------------------------------------------- template ---
 
@@ -276,7 +316,9 @@ function renameTokens() {
     // Scope FIRST. Reversed, `@acme/shared` becomes `@<name>/shared` and the
     // --scope flag is silently ignored. replaceAll on a string is a literal
     // replacement, so a scope containing regex metacharacters is safe.
-    const after = before.replaceAll(stack.tokenScope, `@${scope}`).replaceAll(stack.tokenName, name);
+    // A stack without a tokenScope skips straight to the bare name.
+    const scoped = stack.tokenScope ? before.replaceAll(stack.tokenScope, `@${scope}`) : before;
+    const after = scoped.replaceAll(stack.tokenName, name);
 
     if (after !== before) {
       writeFileSync(file, after);
@@ -321,9 +363,12 @@ try {
   created = true;
 
   const touched = renameTokens();
-  console.log(`${dim("•")} Renamed @${scope} / ${name} across ${touched} files`);
+  const renamed = stack.tokenScope ? `@${scope} / ${name}` : name;
+  console.log(`${dim("•")} Renamed ${renamed} across ${touched} files`);
 
   if (!values["skip-git"]) initGit();
+
+  const outro = (stack.outro ?? "").replaceAll("{url}", bold("http://localhost:3000"));
 
   console.log(`
 ${bold(`Created ${name}`)} at ${target}
@@ -337,7 +382,7 @@ ${dim(`stack: ${stack.id} — ${stack.label}`)}
   ${dim("# or entirely in Docker")}
   docker compose up
 
-Then open ${bold("http://localhost:3000")} — a green dot means the API answered.
+${outro}
 `);
 } catch (error) {
   if (created) rmSync(target, { recursive: true, force: true });
